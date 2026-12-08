@@ -89,6 +89,64 @@ jobs:
           python3 --version
           psql --version
 
+      - name: Tunnel to the source through Taiwan
+        # From 2026-12-08 01:00 UTC rent.pe.ntu.edu.tw stopped accepting TCP
+        # from GitHub's runners (and from other overseas hosts), while it still
+        # served browsers in Taiwan and the rest of ntu.edu.tw answered
+        # normally. So the fetch leaves through a Proton VPN Taiwan exit.
+        #
+        # Only the source's own address is routed into the tunnel: AllowedIPs
+        # is rewritten to that one /32 and the DNS line is dropped, so GitHub,
+        # apt and the Supabase sync keep their normal path and a VPN outage can
+        # never cost a sync. The address is resolved at run time rather than
+        # hardcoded, so an IP change at NTU cannot silently bypass the tunnel.
+        #
+        # The Proton WireGuard config in PROTON_WG_CONF EXPIRES 2027-12-08.
+        # Renew it in Proton's dashboard (Downloads -> WireGuard, a Taiwan
+        # server, NetShield off) and replace the secret before then; expiry
+        # shows up below as "VPN handshake never completed".
+        env:
+          WG_CONF: ${{ secrets.PROTON_WG_CONF }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WG_CONF" ]; then
+            echo "::error::secret PROTON_WG_CONF is empty or missing"
+            exit 1
+          fi
+          if ! command -v wg-quick >/dev/null; then
+            sudo apt-get install -y -qq --no-install-recommends wireguard-tools >/dev/null \
+              || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends wireguard-tools >/dev/null; }
+          fi
+          src_ip=$(getent ahostsv4 rent.pe.ntu.edu.tw | awk 'NR==1{print $1}')
+          if [ -z "$src_ip" ]; then
+            echo "::error::cannot resolve rent.pe.ntu.edu.tw"
+            exit 1
+          fi
+          echo "source address: $src_ip"
+          sudo install -d -m 700 /etc/wireguard
+          printf '%s\n' "$WG_CONF" \
+            | sed -E -e '/^[[:space:]]*DNS[[:space:]]*=/d' \
+                     -e "s|^[[:space:]]*AllowedIPs[[:space:]]*=.*|AllowedIPs = ${src_ip}/32|" \
+            | sudo tee /etc/wireguard/wg0.conf >/dev/null
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          # wg-quick echoes the commands it runs, never key material: the
+          # private key is passed via `wg setconf wg0 /dev/fd/N`.
+          sudo wg-quick up wg0
+          # Prove the tunnel before blaming the source. A WireGuard handshake
+          # only happens on traffic, so probe first, then read the handshake:
+          # none at all means the VPN is down; a handshake with no TCP means
+          # the exit works and NTU refuses that exit too.
+          if curl -s -o /dev/null -m 20 "https://rent.pe.ntu.edu.tw/"; then
+            echo "source reachable through the tunnel"
+          else
+            hs=$(sudo wg show wg0 latest-handshakes | awk '{print $2}')
+            if [ "${hs:-0}" = "0" ]; then
+              echo "::error::VPN handshake never completed - the Proton config is rejected or expired, not a source outage"
+            else
+              echo "::warning::VPN is up but the source did not answer through it; Fetch will keep retrying"
+            fi
+          fi
+
       - name: Fetch
         run: |
           set -euo pipefail

@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the NTU gym feed and report problems through Miyu
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/projects/NTU_Gym_Traffic/tools/watch_feed.py
+TimeoutStartSec=120

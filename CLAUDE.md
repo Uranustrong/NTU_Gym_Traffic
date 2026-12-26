@@ -102,6 +102,10 @@ docker compose up -d
 python3 tools/recover_from_public_page.py \
   --page docs/recovery/gym-page-2026-08-08.html --sqlite gym_counts.sqlite3
 
+# Watch the feed by hand (the timer runs this every 10 minutes)
+python3 -I tools/watch_feed.py --dry-run        # judge now, send nothing
+python3 -I tools/watch_feed.py --test-message   # one test message via Miyu
+
 # Tests. The DB integration tests skip unless explicitly armed, so this is
 # always safe to run.
 python3 -m unittest discover -p 'test_*.py'
@@ -113,13 +117,13 @@ TEST_POSTGRES_URL=postgresql://songhejun@127.0.0.1:5433/gym_fetch \
 ALLOW_DESTRUCTIVE_DB_TESTS=1 python3 -m unittest discover -p 'test_*.py'
 ```
 
-Three of the seven test files are **destructive integration tests**. `dbtest_support.py` gates them: it needs `TEST_POSTGRES_URL` *and* `ALLOW_DESTRUCTIVE_DB_TESTS=1`, refuses managed hosts (`*.supabase.co`, `*.rds.amazonaws.com`, …) unless `ALLOW_DESTRUCTIVE_DB_TESTS_ON_REMOTE=1` is also set, and suffixes every schema and role name per process so nothing can collide with a real object. They skip rather than fail when unarmed:
+Three of the eight test files are **destructive integration tests**. `dbtest_support.py` gates them: it needs `TEST_POSTGRES_URL` *and* `ALLOW_DESTRUCTIVE_DB_TESTS=1`, refuses managed hosts (`*.supabase.co`, `*.rds.amazonaws.com`, …) unless `ALLOW_DESTRUCTIVE_DB_TESTS_ON_REMOTE=1` is also set, and suffixes every schema and role name per process so nothing can collide with a real object. They skip rather than fail when unarmed:
 
 - `test_sync_to_postgres_integration.py` — proves what mocks cannot: that PostgreSQL accepts the generated script, that the inline `COPY` payload survives psql's own line splitting, and that a failed verification rolls the **whole** transaction back. Works inside a throwaway schema selected via libpq's `options=-csearch_path=`.
 - `test_grafana_weekly_views.py` — builds a throwaway schema, applies `sql/grafana_weekly_views.sql`, asserts, drops it.
 - `test_public_api_migration.py` — applies `001`, `002` and `005` **twice** and asserts the closure API's boundary matrix, `gym_live`'s payload shape and seed idempotency. It is the one that needs a throwaway **database** rather than a schema, because those files write into `public` by name. **It deliberately skips `003`**: that file's `ALTER ROLE gym_writer PASSWORD` is cluster-wide, so running it against a developer's own Postgres would reset the passwords of their real collector roles. The cost is that the revoke matrix is not covered here — that has to be checked against the real `anon` and a live PostgREST anyway, and with a positive control, because a keyless request also returns 401.
 
-`test_public_page_js.py` is the seventh and skips on a different axis: it runs the page's `closureSpan()` and panel 3's `closureBands()` under `node` and skips when node is absent, rather than needing a database. It reads from two files — the template for one, `grafana/weekly-dashboard.json` for the other — because that is where each piece actually lives.
+`test_public_page_js.py` skips on a different axis: it runs the page's `closureSpan()` and panel 3's `closureBands()` under `node` and skips when node is absent, rather than needing a database. It reads from two files — the template for one, `grafana/weekly-dashboard.json` for the other — because that is where each piece actually lives.
 
 ## Architecture notes that span multiple files
 
@@ -160,6 +164,13 @@ Three consequences to keep in mind:
 
 **The weekly empty commit is load-bearing, not noise.** GitHub disables a public repo's scheduled workflows after 60 days with no *repository* activity, and workflow runs do not count — 192 collections a day would not have kept it alive. `backup.yml`'s last step pushes `chore: keepalive <timestamp>` as `github-actions[bot]` and then calls the `/enable` endpoint for `collect.yml` as a second line of defence. That push does not trigger workflows (GitHub suppresses recursion for `GITHUB_TOKEN`), but it does reset the clock. If branch protection is ever turned on for `main`, the push is rejected and the step fails loudly on purpose; silently letting it fail would kill collection 60 days later with no other warning.
 
+**`tools/watch_feed.py` watches the feed from the Oracle box and reports through Miyu.** A systemd user timer (`deploy/gym-watch.{service,timer}`, copied to `~/.config/systemd/user/`) runs it every 10 minutes. It reads the public `gym_live(1)` with the key from the page, so it needs no credentials, and drops a JSON file into `~/projects/partner/data/outbox/`, which `miyu-chat` forwards over Signal. It reports no new data for 20 minutes while open, both venues unchanged for an hour (`frozen`, or `zero` when both are 0 with no registered closure), three failed API reads, and credentials close to expiry. One message when a problem starts and one when it ends; nothing between 23:00 and 08:00. Points worth knowing:
+
+- **It checks values because freshness cannot see a frozen counter.** From 2026-12-08 14:15 to 12-14 10:05 the source served 36 and 13 for every reading while passing the source-timestamp check, and every run was green. Replaying 2026-11-27 to 12-26 through the rules reports exactly three events: the overseas block, that freeze, and the 12-25 holiday.
+- **A `zero` message usually means a seed row is missing** in `closures` or `data_outages`; the replay is how to tell a rule change from a false alarm.
+- **Rotating the PAT or the VPN config means editing `EXPIRIES` in that file too.**
+- If this box or `miyu-chat` is down, nothing is sent. An undelivered message is retried on the next run.
+
 **The SQLite file on a runner is scratch, not storage.** Each `collect.yml` run starts with an empty database, writes two rows, syncs them, and is destroyed. That is why `read_sqlite_rows()` having no WHERE clause costs nothing there — but also why a failed sync loses the reading permanently, hence three retries and an `if: failure()` artifact. The row count, never the file's existence, decides whether there is anything to sync: `connect()` runs before the opening-hours check, so a closed-hours run still leaves a valid empty database behind.
 
 **The source goes away for minutes at a time, so retrying is bounded by the clock, not by a count.** Measured on 2026-08-13 across 400 runs: five failed, each costing exactly one 5-minute slot, and four of the five were `rent.pe.ntu.edu.tw` answering **200 with no `CMCItem` markup in the body** — not a network error, which would have printed `fetch failed:` instead. The decisive measurement was on the successes: of 80 consecutive successful runs, **zero** were rescued by a retry. Independent per-request failures at a 1% run-failure rate would need a per-request rate near 20%, which would have shown roughly a third of those 80 recovering visibly. None did. The source is either fine on the first try or gone for longer than the entire ladder, so `DEFAULT_RETRIES=2` × `DEFAULT_RETRY_DELAY_SECONDS=10` was rescuing nothing at all. `--fetch-budget-seconds` replaces the count with a wall-clock deadline (150s in `collect.yml`, backoff capped by `MAX_RETRY_DELAY_SECONDS`); omitting the flag keeps the old fixed ladder, which is what interactive runs and the `force=true` smoke test want. Two things that are easy to get wrong here:
@@ -194,7 +205,7 @@ Default conflict strategy is `DO NOTHING` (collection only appends). `--on-confl
 
 **Opening-hours logic is duplicated in five places.** Python-side in `fetch_counts.py:is_open_time()` (Mon-Fri 06-22, Sat 09-22, Sun 09-18); SQL-side in `sql/grafana_weekly_views.sql` (the `open_slots` CTE, using ISODOW 1-7); JS-side in the heatmap panel of `grafana/weekly-dashboard.json` (panel id 2's `OPEN_HOURS_MIN` table, used to label cells outside hours as "closed"); and again in SQL in `api_private.gym_is_open()` (`sql/migrations/005_public_api.sql`), which both the panel-3 filter and the page's staleness signal share. Fifth, in UTC rather than Taipei, in the `pg_cron` schedules of `sql/supabase/001_dispatch_cron.sql`. All five must stay in sync. The SQL sides localize `fetched_at` via `AT TIME ZONE 'Asia/Taipei'` before bucketing.
 
-**休館與開館是兩件事。** 開館時間是每週固定的時段；休館是「這段期間這個場館關了」。後者住在 `closures` 表加兩個 view，定義在 `sql/grafana_weekly_views.sql`（= `002_views.sql`）的最前面。`closure_periods` 是唯一定義——表裡的一次性區間，聯集 `generate_series` 為**兩個具名場館**生成的每月第四個星期一 00:00–17:00。`occupancy_excluding_closures` 回答「當時有沒有開」；**歷史統計讀的是 `history_readings`**，見下方。種子是逐筆列出的事實：健身中心 2026-08-17～09-28 的整修停開（公告 `?K=157` 原訂到 09-20，`?K=160` 延到 09-29 開放）、國定假日（端午、中秋、教師節、國慶、光復節，以及事先公告的 11-28 投票日）、10-23～24 颱風假，以及 09-21、10-19 兩次**提前一週的月休館**——當月第四個星期一剛好是國定假日。營業公告的內容是一張圖，文字欄是空的，要讀附件 `/edimg/*.jpg`。
+**休館與開館是兩件事。** 開館時間是每週固定的時段；休館是「這段期間這個場館關了」。後者住在 `closures` 表加兩個 view，定義在 `sql/grafana_weekly_views.sql`（= `002_views.sql`）的最前面。`closure_periods` 是唯一定義——表裡的一次性區間，聯集 `generate_series` 為**兩個具名場館**生成的每月第四個星期一 00:00–17:00。`occupancy_excluding_closures` 回答「當時有沒有開」；**歷史統計讀的是 `history_readings`**，見下方。種子是逐筆列出的事實：健身中心 2026-08-17～09-28 的整修停開（公告 `?K=157` 原訂到 09-20，`?K=160` 延到 09-29 開放）、國定假日（端午、中秋、教師節、國慶、光復節，行憲紀念日，以及事先公告的 11-28 投票日）、10-23～24 颱風假，以及 09-21、10-19 兩次**提前一週的月休館**——當月第四個星期一剛好是國定假日。營業公告的內容是一張圖，文字欄是空的，要讀附件 `/edimg/*.jpg`。
 
 - **規則明列場館，不用「NULL = 全館」。** 公告寫的是「健身中心及溫水泳池」，資料也證實兩館皆適用（2026-05-25 兩館都在 17:00 才跳起來：健身中心 0→121、室內游泳池 4→29，對照正常週一同時段 76 / 20）。萬用字元會讓未來新增的場館自動繼承一條從沒對它驗證過的規則。
 - **表為什麼在「views」檔案裡。** `weekly_occupancy_slots` 依賴它、而那個 view 是 002；獨立成 `001b_closures.sql` 會讓正確性依賴 shell glob 的 locale collation，而還原演練跑在 ubuntu/glibc、開發在 macOS。

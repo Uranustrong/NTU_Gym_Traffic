@@ -156,7 +156,14 @@ INSERT INTO closures (venue, starts_at, ends_at, reason, source) VALUES
     ('健身中心',   TIMESTAMPTZ '2026-11-28 00:00:00+08', TIMESTAMPTZ '2026-11-29 00:00:00+08',
      'Election day', 'https://rent.pe.ntu.edu.tw/news/?K=164'),
     ('室內游泳池', TIMESTAMPTZ '2026-11-28 00:00:00+08', TIMESTAMPTZ '2026-11-29 00:00:00+08',
-     'Election day', 'https://rent.pe.ntu.edu.tw/news/?K=164')
+     'Election day', 'https://rent.pe.ntu.edu.tw/news/?K=164'),
+    -- 2026-12-25, 行憲紀念日. A national holiday, and both venues read 0 for
+    -- every open hour. `source` is NULL as for 06-19: the centre's December
+    -- notice could not be reached to check (the site refuses overseas IPs).
+    ('健身中心',   TIMESTAMPTZ '2026-12-25 00:00:00+08', TIMESTAMPTZ '2026-12-26 00:00:00+08',
+     'Public holiday', NULL),
+    ('室內游泳池', TIMESTAMPTZ '2026-12-25 00:00:00+08', TIMESTAMPTZ '2026-12-26 00:00:00+08',
+     'Public holiday', NULL)
 ON CONFLICT (venue, starts_at) DO UPDATE
     SET ends_at = EXCLUDED.ends_at,
         reason  = EXCLUDED.reason,
@@ -222,7 +229,23 @@ INSERT INTO data_outages (venue, starts_at, ends_at, reason, source) VALUES
      TIMESTAMPTZ '2026-09-29 00:00:00+08',
      TIMESTAMPTZ '2026-10-06 00:00:00+08',
      'People counter failure',
-     'https://rent.pe.ntu.edu.tw/news/?K=162')
+     'https://rent.pe.ntu.edu.tw/news/?K=162'),
+    -- Both counts stood still, 健身中心 at 36 and 室內游泳池 at 13, from the
+    -- first reading through the new VPN path (12-08 14:15) to 12-14 10:05,
+    -- nights and a weekend included. The batches passed the 15-minute source
+    -- freshness check, so the page's clock was moving and only its numbers
+    -- were not. The start is 09:00, when the source stopped answering us:
+    -- nothing was collected between then and 14:15. No notice is known.
+    ('健身中心',
+     TIMESTAMPTZ '2026-12-08 09:00:00+08',
+     TIMESTAMPTZ '2026-12-14 10:10:00+08',
+     'Counts frozen at source',
+     NULL),
+    ('室內游泳池',
+     TIMESTAMPTZ '2026-12-08 09:00:00+08',
+     TIMESTAMPTZ '2026-12-14 10:10:00+08',
+     'Counts frozen at source',
+     NULL)
 ON CONFLICT (venue, starts_at) DO UPDATE
     SET ends_at = EXCLUDED.ends_at,
         reason  = EXCLUDED.reason,

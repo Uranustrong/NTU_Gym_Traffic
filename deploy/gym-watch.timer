@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the NTU gym feed every 10 minutes
+
+[Timer]
+OnCalendar=*:02/10
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

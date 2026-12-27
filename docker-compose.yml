@@ -34,6 +34,7 @@ services:
       - ./sql/migrations/001_occupancy.sql:/docker-entrypoint-initdb.d/001_occupancy.sql:ro
       - ./sql/grafana_weekly_views.sql:/docker-entrypoint-initdb.d/002_views.sql:ro
       - ./sql/migrations/005_public_api.sql:/docker-entrypoint-initdb.d/005_public_api.sql:ro
+      - ./sql/closures.sql:/docker-entrypoint-initdb.d/006_closures.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s

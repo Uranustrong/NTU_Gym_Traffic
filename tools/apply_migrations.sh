@@ -7,7 +7,7 @@
 #
 # Usage:
 #   export PGPASSWORD='<owner password>'
-#   export GYM_WRITER_PASSWORD='...' GYM_READER_PASSWORD='...'
+#   export GYM_WRITER_PASSWORD='...' GYM_READER_PASSWORD='...' GYM_CLOSURES_PASSWORD='...'
 #   tools/apply_migrations.sh 'postgresql://postgres.<ref>@<host>:5432/postgres'
 #
 # Every file is idempotent, so re-running is safe and is how you roll a role
@@ -41,7 +41,7 @@ fi
 # invent a default password.
 if [ "$SKIP_ROLES" -eq 0 ]; then
     missing=""
-    for var in GYM_WRITER_PASSWORD GYM_READER_PASSWORD; do
+    for var in GYM_WRITER_PASSWORD GYM_READER_PASSWORD GYM_CLOSURES_PASSWORD; do
         [ -n "${!var:-}" ] || missing="$missing $var"
     done
     if [ -n "$missing" ]; then
@@ -54,7 +54,7 @@ fi
 for file in "$MIGRATIONS_DIR"/*.sql; do
     name="$(basename "$file")"
     case "$name" in
-        003_*|004_*)
+        003_*|004_*|007_*)
             if [ "$SKIP_ROLES" -eq 1 ]; then
                 echo "--> skipping $name (--skip-roles)"
                 continue

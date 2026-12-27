@@ -1,0 +1,63 @@
+name: closures
+
+# Applies sql/closures.sql to Supabase when it changes on main, as a role that
+# can touch only the two tables it fills (sql/migrations/007_closures_role.sql).
+# Schema changes are still applied by hand with the owner credential.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - sql/closures.sql
+      - .github/workflows/closures.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: closures
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    # A manual run from another branch must not publish that branch's dates.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PG_URL: ${{ secrets.SUPABASE_CLOSURES_URL }}
+      PGPASSWORD: ${{ secrets.SUPABASE_CLOSURES_PASSWORD }}
+      PGPORT: ${{ vars.PG_PORT }}
+      PGSSLMODE: ${{ vars.PG_SSLMODE }}
+      PGCONNECT_TIMEOUT: "15"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Apply
+        run: |
+          set -euo pipefail
+          if [ -z "$PG_URL" ] || [ -z "$PGPASSWORD" ]; then
+            echo "::error::SUPABASE_CLOSURES_URL or SUPABASE_CLOSURES_PASSWORD is missing"
+            exit 1
+          fi
+          # One transaction, and idempotent, so a retry after a lost commit
+          # response is harmless.
+          for attempt in 1 2 3; do
+            if psql "$PG_URL" -X -v ON_ERROR_STOP=1 --single-transaction -f sql/closures.sql; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::could not apply sql/closures.sql; the database is unchanged"
+              exit 1
+            fi
+            sleep $((attempt * 10))
+          done
+
+      - name: Show what is current or coming up
+        run: |
+          psql "$PG_URL" -X -v ON_ERROR_STOP=1 -c "
+            SELECT venue, reason,
+                   starts_at AT TIME ZONE 'Asia/Taipei' AS starts,
+                   ends_at   AT TIME ZONE 'Asia/Taipei' AS ends
+            FROM closures WHERE ends_at > now() ORDER BY starts_at, venue;"

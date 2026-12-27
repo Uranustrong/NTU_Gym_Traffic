@@ -20,6 +20,7 @@ from dbtest_support import destructive_tests_blocked, run_psql, scoped_name
 
 
 VIEW_SQL = Path(__file__).with_name("sql").joinpath("grafana_weekly_views.sql")
+CLOSURES_SQL = VIEW_SQL.with_name("closures.sql")
 
 # Per-process name, so a leftover from an interrupted run cannot collide with
 # anything the database depends on.
@@ -97,6 +98,8 @@ class GrafanaWeeklyViewsTests(unittest.TestCase):
                 ('2026-06-19T09:00:00+08:00', NULL, '壁球室', 9, NULL, 20);
 
             {VIEW_SQL.read_text(encoding="utf-8")}
+
+            {CLOSURES_SQL.read_text(encoding="utf-8")}
 
             {query}
 

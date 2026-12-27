@@ -118,15 +118,12 @@ INSERT INTO closures (venue, starts_at, ends_at, reason, source) VALUES
      'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=159'),
     ('室內游泳池', TIMESTAMPTZ '2026-10-09 00:00:00+08', TIMESTAMPTZ '2026-10-11 00:00:00+08',
      'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=159'),
-    -- Typhoon days. Not in any notice: the October notice was published on
-    -- 09-14 and lists 10-24 as a normal opening day, and the centre never
-    -- posted a correction. Like 06-19, `source` is NULL and the row rests on
-    -- the readings (zero all day for both venues while source_updated_at
-    -- kept advancing) together with the user's own account of the closure.
+    -- Typhoon days. K=163 (2026-10-22) closes the building on both; the
+    -- readings are zero all day for both venues.
     ('健身中心',   TIMESTAMPTZ '2026-10-23 00:00:00+08', TIMESTAMPTZ '2026-10-25 00:00:00+08',
-     'Typhoon', NULL),
+     'Typhoon', 'https://rent.pe.ntu.edu.tw/news/?K=163'),
     ('室內游泳池', TIMESTAMPTZ '2026-10-23 00:00:00+08', TIMESTAMPTZ '2026-10-25 00:00:00+08',
-     'Typhoon', NULL),
+     'Typhoon', 'https://rent.pe.ntu.edu.tw/news/?K=163'),
     -- 10-26 is also the fourth Monday, whose generated closure ends at 17:00.
     -- The holiday covers the whole day.
     ('健身中心',   TIMESTAMPTZ '2026-10-25 00:00:00+08', TIMESTAMPTZ '2026-10-27 00:00:00+08',
@@ -157,13 +154,16 @@ INSERT INTO closures (venue, starts_at, ends_at, reason, source) VALUES
      'Election day', 'https://rent.pe.ntu.edu.tw/news/?K=164'),
     ('室內游泳池', TIMESTAMPTZ '2026-11-28 00:00:00+08', TIMESTAMPTZ '2026-11-29 00:00:00+08',
      'Election day', 'https://rent.pe.ntu.edu.tw/news/?K=164'),
-    -- 2026-12-25, 行憲紀念日. A national holiday, and both venues read 0 for
-    -- every open hour. `source` is NULL as for 06-19: the centre's December
-    -- notice could not be reached to check (the site refuses overseas IPs).
+    -- 2026-12-25, 行憲紀念日. Both venues read 0 for every open hour.
     ('健身中心',   TIMESTAMPTZ '2026-12-25 00:00:00+08', TIMESTAMPTZ '2026-12-26 00:00:00+08',
-     'Public holiday', NULL),
+     'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=169'),
     ('室內游泳池', TIMESTAMPTZ '2026-12-25 00:00:00+08', TIMESTAMPTZ '2026-12-26 00:00:00+08',
-     'Public holiday', NULL)
+     'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=169'),
+    -- 2027-01-01, 元旦. Announced ahead of time.
+    ('健身中心',   TIMESTAMPTZ '2027-01-01 00:00:00+08', TIMESTAMPTZ '2027-01-02 00:00:00+08',
+     'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=171'),
+    ('室內游泳池', TIMESTAMPTZ '2027-01-01 00:00:00+08', TIMESTAMPTZ '2027-01-02 00:00:00+08',
+     'Public holiday', 'https://rent.pe.ntu.edu.tw/news/?K=171')
 ON CONFLICT (venue, starts_at) DO UPDATE
     SET ends_at = EXCLUDED.ends_at,
         reason  = EXCLUDED.reason,

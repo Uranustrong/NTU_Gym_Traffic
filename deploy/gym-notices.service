@@ -1,0 +1,8 @@
+[Unit]
+Description=Check the NTU sports centre for new notices and report them through Miyu
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/projects/NTU_Gym_Traffic/tools/watch_notices.py
+TimeoutStartSec=600

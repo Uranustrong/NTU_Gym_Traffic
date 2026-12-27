@@ -105,6 +105,7 @@ python3 tools/recover_from_public_page.py \
 # Watch the feed by hand (the timer runs this every 10 minutes)
 python3 -I tools/watch_feed.py --dry-run        # judge now, send nothing
 python3 -I tools/watch_feed.py --test-message   # one test message via Miyu
+python3 -I tools/watch_notices.py --dry-run     # look for new notices, send nothing
 
 # Tests. The DB integration tests skip unless explicitly armed, so this is
 # always safe to run.
@@ -117,7 +118,7 @@ TEST_POSTGRES_URL=postgresql://songhejun@127.0.0.1:5433/gym_fetch \
 ALLOW_DESTRUCTIVE_DB_TESTS=1 python3 -m unittest discover -p 'test_*.py'
 ```
 
-Three of the eight test files are **destructive integration tests**. `dbtest_support.py` gates them: it needs `TEST_POSTGRES_URL` *and* `ALLOW_DESTRUCTIVE_DB_TESTS=1`, refuses managed hosts (`*.supabase.co`, `*.rds.amazonaws.com`, …) unless `ALLOW_DESTRUCTIVE_DB_TESTS_ON_REMOTE=1` is also set, and suffixes every schema and role name per process so nothing can collide with a real object. They skip rather than fail when unarmed:
+Three of the test files are **destructive integration tests**. `dbtest_support.py` gates them: it needs `TEST_POSTGRES_URL` *and* `ALLOW_DESTRUCTIVE_DB_TESTS=1`, refuses managed hosts (`*.supabase.co`, `*.rds.amazonaws.com`, …) unless `ALLOW_DESTRUCTIVE_DB_TESTS_ON_REMOTE=1` is also set, and suffixes every schema and role name per process so nothing can collide with a real object. They skip rather than fail when unarmed:
 
 - `test_sync_to_postgres_integration.py` — proves what mocks cannot: that PostgreSQL accepts the generated script, that the inline `COPY` payload survives psql's own line splitting, and that a failed verification rolls the **whole** transaction back. Works inside a throwaway schema selected via libpq's `options=-csearch_path=`.
 - `test_grafana_weekly_views.py` — builds a throwaway schema, applies `sql/grafana_weekly_views.sql`, asserts, drops it.
@@ -170,6 +171,8 @@ Three consequences to keep in mind:
 - **A `zero` message usually means a seed row is missing** in `closures` or `data_outages`; the replay is how to tell a rule change from a false alarm.
 - **Rotating the PAT or the VPN config means editing `EXPIRIES` in that file too.**
 - If this box or `miyu-chat` is down, nothing is sent. An undelivered message is retried on the next run.
+
+**`tools/watch_notices.py` announces new sports-centre notices through Miyu**, from `deploy/gym-notices.{service,timer}` at 12:10 and 20:10. It needs the Oracle box's own tunnel, the root-owned `wg-quick@ntu`, which routes only `140.112.167.88/32`: if NTU changes address, the user must edit `AllowedIPs` there. That config is separate from `PROTON_WG_CONF`, because two peers sharing one key knock each other off. It reads notice numbers around the newest known one as well as the list page, since 163, 168 and 169 were missing from the list's first page. Four failed checks in a row send one message. It never registers a closure; that is still an edit to the seed.
 
 **The SQLite file on a runner is scratch, not storage.** Each `collect.yml` run starts with an empty database, writes two rows, syncs them, and is destroyed. That is why `read_sqlite_rows()` having no WHERE clause costs nothing there — but also why a failed sync loses the reading permanently, hence three retries and an `if: failure()` artifact. The row count, never the file's existence, decides whether there is anything to sync: `connect()` runs before the opening-hours check, so a closed-hours run still leaves a valid empty database behind.
 
